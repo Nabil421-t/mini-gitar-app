@@ -1,0 +1,21 @@
+{
+  "name": "mini-gitar-agent",
+  "version": "1.0.0",
+  "description": "Serverless GitHub Actions AI Agent for automated PR review, bug fixing, and safe merging.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "agent": "node src/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "github-actions",
+    "ai-agent",
+    "code-review",
+    "auto-fix",
+    "llm"
+  ],
+  "license": "MIT"
+}

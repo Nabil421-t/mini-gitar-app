@@ -1,0 +1,77 @@
+name: Mini Gitar Agent
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  checks: read
+
+jobs:
+  mini-gitar:
+    name: Mini Gitar Agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Ignore bot comments to prevent infinite loops, and only act on PRs
+    if: >-
+      (github.event_name == 'pull_request' && github.actor != 'github-actions[bot]') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       github.actor != 'github-actions[bot]' &&
+       (startsWith(github.event.comment.body, '/fix') || startsWith(github.event.comment.body, '/merge')))
+
+    steps:
+      - name: Determine command and PR number
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          PR_NUM_FROM_PR: ${{ github.event.pull_request.number }}
+          PR_NUM_FROM_ISSUE: ${{ github.event.issue.number }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "command=review" >> "$GITHUB_OUTPUT"
+            echo "pr_number=$PR_NUM_FROM_PR" >> "$GITHUB_OUTPUT"
+          elif [[ "$COMMENT_BODY" == /fix* ]]; then
+            echo "command=fix" >> "$GITHUB_OUTPUT"
+            echo "pr_number=$PR_NUM_FROM_ISSUE" >> "$GITHUB_OUTPUT"
+          elif [[ "$COMMENT_BODY" == /merge* ]]; then
+            echo "command=merge" >> "$GITHUB_OUTPUT"
+            echo "pr_number=$PR_NUM_FROM_ISSUE" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checkout PR branch (for /fix and /review)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.meta.outputs.pr_number }}
+        run: gh pr checkout "$PR_NUMBER"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Mini Gitar Agent
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.meta.outputs.pr_number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'gemini' }}
+          LLM_MODEL: ${{ vars.LLM_MODEL || '' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TEST_COMMAND: ${{ vars.TEST_COMMAND || 'npm test' }}
+        run: node src/index.js "${{ steps.meta.outputs.command }}"
