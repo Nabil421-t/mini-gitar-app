@@ -1,6 +1,3 @@
-export const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY;
-export const WEBHOOK_SIGNING_SECRET = process.env.WEBHOOK_SIGNING_SECRET;
-
 export function calculateLineTotal(item) {
   if (!item || typeof item.unitPrice !== "number" || typeof item.quantity !== "number") {
     throw new Error("Invalid item: unitPrice and quantity are required numbers.");
@@ -19,7 +16,7 @@ export function applyCoupon(subtotal, coupon) {
   if (coupon.type === "fixed") {
     return subtotal - coupon.value;
   }
-  return subtotal;
+  throw new Error(`Unsupported coupon type: ${coupon.type}`);
 }
 
 export function createInvoice({ id, customerId, items, taxRate = 0, coupon = null }) {
@@ -53,9 +50,10 @@ export async function chargeInvoice(invoice, paymentGateway) {
   if (!invoice || !paymentGateway) {
     throw new Error("Invoice and paymentGateway are required.");
   }
+  const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
   try {
     const receipt = await paymentGateway.charge({
-      apiKey: STRIPE_SECRET_KEY,
+      apiKey: stripeSecretKey,
       amount: invoice.total,
       customerId: invoice.customerId,
     });
@@ -75,9 +73,10 @@ export async function refundInvoice(invoice, requester, paymentGateway) {
   if (!requester.isAdmin && requester.id !== invoice.customerId) {
     throw new Error("Unauthorized: only admins or the invoice owner can issue a refund.");
   }
+  const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
   try {
     await paymentGateway.refund({
-      apiKey: STRIPE_SECRET_KEY,
+      apiKey: stripeSecretKey,
       paymentId: invoice.paymentId,
       amount: invoice.total,
     });

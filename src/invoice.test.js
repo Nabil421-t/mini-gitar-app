@@ -29,6 +29,10 @@ describe('invoice module', () => {
     it('throws error for invalid coupon', () => {
       expect(() => applyCoupon(100, { type: 'percent', value: '20' })).toThrow();
     });
+
+    it('throws error for unsupported coupon type', () => {
+      expect(() => applyCoupon(100, { type: 'unknown', value: 10 })).toThrow();
+    });
   });
 
   describe('createInvoice', () => {
