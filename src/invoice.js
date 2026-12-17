@@ -10,6 +10,9 @@ export function calculateLineTotal(item) {
 
 export function applyCoupon(subtotal, coupon) {
   if (!coupon) return subtotal;
+  if (typeof coupon.type !== "string" || typeof coupon.value !== "number") {
+    throw new Error("Invalid coupon: type and value are required.");
+  }
   if (coupon.type === "percent") {
     return subtotal - (subtotal * (coupon.value / 100));
   }
