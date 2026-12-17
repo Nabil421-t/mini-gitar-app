@@ -91,7 +91,7 @@ describe('invoice module', () => {
         customerId: 'cust_1',
         items: [{ unitPrice: 10, quantity: 1 }],
       });
-invoice.paymentId = 'ch_123';
+      invoice.paymentId = 'ch_123';
       invoice.status = 'paid';
 
       const gateway = {
