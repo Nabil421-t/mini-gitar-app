@@ -12,7 +12,7 @@ export class GitHubClient {
     this.fetch = fetchImpl;
   }
 
-  async request(path, { method = "GET", body, accept = "application/vnd.github+json" } = {}) {
+  async request(path, { method = "GET", body, accept = "application/vnd.github+json", rawText = false } = {}) {
     const res = await this.fetch(`${GITHUB_API}${path}`, {
       method,
       headers: {
@@ -30,7 +30,7 @@ export class GitHubClient {
     }
 
     if (res.status === 204) return null;
-    if (accept.includes("diff")) return res.text();
+    if (rawText || accept.includes("diff")) return res.text();
     return res.json();
   }
 
@@ -52,9 +52,26 @@ export class GitHubClient {
     return this.request(`/repos/${this.owner}/${this.repo}/commits/${ref}/check-runs`);
   }
 
+  getJobLogs(jobId) {
+    return this.request(`/repos/${this.owner}/${this.repo}/actions/jobs/${jobId}/logs`, {
+      rawText: true,
+    });
+  }
+
+  listIssueComments(prNumber) {
+    return this.request(`/repos/${this.owner}/${this.repo}/issues/${prNumber}/comments?per_page=100`);
+  }
+
   createIssueComment(prNumber, body) {
     return this.request(`/repos/${this.owner}/${this.repo}/issues/${prNumber}/comments`, {
       method: "POST",
+      body: { body },
+    });
+  }
+
+  updateIssueComment(commentId, body) {
+    return this.request(`/repos/${this.owner}/${this.repo}/issues/comments/${commentId}`, {
+      method: "PATCH",
       body: { body },
     });
   }

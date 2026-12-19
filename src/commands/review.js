@@ -1,7 +1,10 @@
 /**
  * Flow 1: AI Code Review (`pull_request` trigger)
- * Reviews PR diff against `.myagent/rules.md` and posts a summary + inline comments.
+ * Reviews PR diff against `.myagent/rules.md`, maintains a single live-updating
+ * dashboard comment (`<!-- mini-gitar-dashboard -->`), and posts inline findings.
  */
+
+export const DASHBOARD_MARKER = "<!-- mini-gitar-dashboard -->";
 
 const REVIEW_SYSTEM_PROMPT = `You are Mini Gitar, a strict and concise AI code verification agent.
 Review the pull request diff, changed files, and team rules.
@@ -23,7 +26,7 @@ Return strict JSON matching this schema:
 }
 If there are no issues, return "findings": [] and "verdict": "approve".`;
 
-export function formatReviewBody(review) {
+export function formatReviewBody(review, headSha = "") {
   const riskBadge = review.risk === "high" ? "🔴 High" : review.risk === "medium" ? "🟡 Medium" : "🟢 Low";
   const verdictLabel =
     review.verdict === "request_changes"
@@ -39,9 +42,12 @@ export function formatReviewBody(review) {
           .join("\n")
       : "_No blocking issues found._";
 
+  const shaNote = headSha ? ` | **Commit:** \`${headSha.slice(0, 7)}\`` : "";
+
   return [
+    DASHBOARD_MARKER,
     `### 🤖 Mini Gitar Code Review`,
-    `**Status:** ${verdictLabel} | **Risk:** ${riskBadge} | **Findings:** ${review.findings?.length || 0}`,
+    `**Status:** ${verdictLabel} | **Risk:** ${riskBadge} | **Findings:** ${review.findings?.length || 0}${shaNote}`,
     "",
     review.summary,
     "",
@@ -50,6 +56,22 @@ export function formatReviewBody(review) {
     "",
     "_Reply `/fix` on this PR to auto-fix and verify tests, or `/merge` when all CI checks are green._",
   ].join("\n");
+}
+
+export async function upsertDashboardComment(github, prNumber, body) {
+  if (typeof github.listIssueComments === "function" && typeof github.updateIssueComment === "function") {
+    const existingComments = await github.listIssueComments(prNumber);
+    const dashboard = (existingComments || []).find(
+      (c) => typeof c.body === "string" && c.body.includes(DASHBOARD_MARKER)
+    );
+    if (dashboard) {
+      await github.updateIssueComment(dashboard.id, body);
+      return { action: "updated", commentId: dashboard.id };
+    }
+  }
+
+  const created = await github.createIssueComment(prNumber, body);
+  return { action: "created", commentId: created?.id ?? null };
 }
 
 export async function runReview({ config, github, llm, context }) {
@@ -67,7 +89,7 @@ export async function runReview({ config, github, llm, context }) {
     userPrompt,
   });
 
-  const body = formatReviewBody(review);
+  const body = formatReviewBody(review, context.pr.headSha);
   const inlineComments = (review.findings || [])
     .filter((f) => f.path && Number.isInteger(f.line) && f.line > 0)
     .map((f) => ({
@@ -84,18 +106,27 @@ export async function runReview({ config, github, llm, context }) {
         ? "APPROVE"
         : "COMMENT";
 
+  let dashboardResult = null;
   if (!config.dryRun) {
-    try {
-      await github.createPullRequestReview(context.pr.number, {
-        body,
-        event,
-        comments: inlineComments,
-      });
-    } catch {
-      // Fallback to issue comment if an inline line falls outside the diff hunk
-      await github.createIssueComment(context.pr.number, body);
+    dashboardResult = await upsertDashboardComment(github, context.pr.number, body);
+
+    if (inlineComments.length > 0 || event !== "COMMENT") {
+      try {
+        await github.createPullRequestReview(context.pr.number, {
+          body:
+            event === "APPROVE"
+              ? "✅ Mini Gitar approved this pull request."
+              : event === "REQUEST_CHANGES"
+                ? `⚠️ Mini Gitar requested changes (${inlineComments.length} inline finding(s)). See the dashboard comment above.`
+                : "💬 Mini Gitar left inline review comments.",
+          event,
+          comments: inlineComments,
+        });
+      } catch {
+        // Inline lines outside the diff hunk are already summarized in the dashboard comment
+      }
     }
   }
 
-  return { review, body, inlineComments };
+  return { review, body, inlineComments, dashboardResult };
 }

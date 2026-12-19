@@ -3,10 +3,13 @@ import path from "node:path";
 
 const MAX_DIFF_CHARS = 30_000;
 const MAX_FILE_CHARS = 12_000;
+const MAX_LOG_CHARS = 8_000;
+const PASSING_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 
 /**
  * Step A: Context Collector
- * Gathers PR metadata, diff, changed file contents, `.myagent/rules.md`, and CI check status.
+ * Gathers PR metadata, diff, changed file contents, `.myagent/rules.md`,
+ * and CI check runs (including real failure logs for failed GitHub Actions jobs).
  */
 export async function readRulesFile(cwd, rulesPath = ".myagent/rules.md") {
   const fullPath = path.resolve(cwd, rulesPath);
@@ -38,6 +41,44 @@ export async function readChangedFiles(cwd, files) {
   return results;
 }
 
+export function tailLog(rawLog, maxChars = MAX_LOG_CHARS) {
+  if (!rawLog) return "";
+  return rawLog.length > maxChars ? rawLog.slice(-maxChars) : rawLog;
+}
+
+export async function fetchFailedJobLogs(github, checkRuns) {
+  const enriched = [];
+
+  for (const run of checkRuns) {
+    const isFailed =
+      run.status === "completed" &&
+      Boolean(run.conclusion) &&
+      !PASSING_CONCLUSIONS.has(run.conclusion);
+
+    let logs = "";
+    if (isFailed && run.id && typeof github.getJobLogs === "function") {
+      try {
+        const rawLog = await github.getJobLogs(run.id);
+        logs = tailLog(rawLog);
+      } catch {
+        // Non-Actions check runs or expired/inaccessible logs fall back cleanly
+        logs = "";
+      }
+    }
+
+    enriched.push({
+      id: run.id,
+      name: run.name,
+      status: run.status,
+      conclusion: run.conclusion,
+      summary: run.output?.summary || "",
+      logs,
+    });
+  }
+
+  return enriched;
+}
+
 export async function collectContext({ github, prNumber, cwd, rulesPath }) {
   const [pr, rawDiff, files, rules] = await Promise.all([
     github.getPullRequest(prNumber),
@@ -47,13 +88,7 @@ export async function collectContext({ github, prNumber, cwd, rulesPath }) {
   ]);
 
   const checkRunsResponse = await github.getCheckRuns(pr.head.sha);
-  const checkRuns = (checkRunsResponse?.check_runs || []).map((run) => ({
-    name: run.name,
-    status: run.status,
-    conclusion: run.conclusion,
-    summary: run.output?.summary || "",
-  }));
-
+  const checkRuns = await fetchFailedJobLogs(github, checkRunsResponse?.check_runs || []);
   const fileContents = await readChangedFiles(cwd, files);
 
   return {

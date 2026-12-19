@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { runFix } from "../src/commands/fix.js";
 import { evaluateChecks, runMerge } from "../src/commands/merge.js";
-import { runReview } from "../src/commands/review.js";
+import { DASHBOARD_MARKER, runReview } from "../src/commands/review.js";
 
 function makeContext(checkRuns = [{ name: "test", status: "completed", conclusion: "success" }]) {
   return {
@@ -22,11 +22,22 @@ function makeContext(checkRuns = [{ name: "test", status: "completed", conclusio
   };
 }
 
-test("runReview posts structured PR review with inline findings", async () => {
-  const calls = [];
+test("runReview creates dashboard comment on first run and posts inline findings", async () => {
+  const reviews = [];
+  const createdComments = [];
   const fakeGithub = {
+    async listIssueComments() {
+      return [];
+    },
+    async createIssueComment(prNumber, body) {
+      createdComments.push({ prNumber, body });
+      return { id: 501 };
+    },
+    async updateIssueComment() {
+      throw new Error("should not update when no dashboard comment exists");
+    },
     async createPullRequestReview(prNumber, payload) {
-      calls.push({ prNumber, payload });
+      reviews.push({ prNumber, payload });
     },
   };
   const fakeLlm = {
@@ -55,11 +66,58 @@ test("runReview posts structured PR review with inline findings", async () => {
     context: makeContext(),
   });
 
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].prNumber, 12);
-  assert.equal(calls[0].payload.event, "REQUEST_CHANGES");
-  assert.equal(calls[0].payload.comments.length, 1);
+  assert.equal(createdComments.length, 1);
+  assert.ok(createdComments[0].body.includes(DASHBOARD_MARKER));
+  assert.equal(res.dashboardResult.action, "created");
+  assert.equal(reviews.length, 1);
+  assert.equal(reviews[0].prNumber, 12);
+  assert.equal(reviews[0].payload.event, "REQUEST_CHANGES");
+  assert.equal(reviews[0].payload.comments.length, 1);
   assert.match(res.body, /High/);
+});
+
+test("runReview PATCHes existing dashboard comment on subsequent pushes instead of spamming", async () => {
+  const updated = [];
+  let createdCount = 0;
+
+  const fakeGithub = {
+    async listIssueComments() {
+      return [
+        { id: 10, body: "Regular user comment" },
+        { id: 501, body: `${DASHBOARD_MARKER}\nOld review summary` },
+      ];
+    },
+    async createIssueComment() {
+      createdCount++;
+    },
+    async updateIssueComment(commentId, body) {
+      updated.push({ commentId, body });
+    },
+    async createPullRequestReview() {},
+  };
+  const fakeLlm = {
+    async completeJson() {
+      return {
+        risk: "low",
+        verdict: "approve",
+        summary: "All issues fixed.",
+        findings: [],
+      };
+    },
+  };
+
+  const res = await runReview({
+    config: { dryRun: false },
+    github: fakeGithub,
+    llm: fakeLlm,
+    context: makeContext(),
+  });
+
+  assert.equal(createdCount, 0);
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].commentId, 501);
+  assert.ok(updated[0].body.includes(DASHBOARD_MARKER));
+  assert.equal(res.dashboardResult.action, "updated");
 });
 
 test("runFix pushes commit and comments only when verification passes", async () => {

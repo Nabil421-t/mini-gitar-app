@@ -8,7 +8,7 @@ import { applyAndVerify } from "../verifier.js";
  */
 
 const FIX_SYSTEM_PROMPT = `You are Mini Gitar, an automated bug-fixing agent.
-Given the PR diff, current file contents, team rules, failing CI checks, and optional user instructions,
+Given the PR diff, current file contents, team rules, failing CI checks/logs, and optional user instructions,
 produce minimal, clean file edits that fix the issue and keep all tests passing.
 Return strict JSON matching this schema:
 {
@@ -16,12 +16,25 @@ Return strict JSON matching this schema:
   "explanation": "Brief explanation of what was fixed",
   "edits": [
     {
-      "path": "relative/file/path.js",
-      "content": "Complete updated file content"
+      "path": "relative/existing/file.js",
+      "patches": [
+        {
+          "search": "exact unique lines from the existing file",
+          "replace": "updated replacement lines"
+        }
+      ]
+    },
+    {
+      "path": "tests/new-test.test.js",
+      "content": "Full file content (ONLY when creating a brand-new file)"
     }
   ]
 }
-Only include files that actually need changes. Never include secrets.`;
+Rules:
+- For existing files, ALWAYS use "patches" with exact unique "search" blocks instead of rewriting the whole file.
+- Use "content" ONLY when creating a brand-new file (e.g. a new test file under tests/*.test.js).
+- Never modify files under .github/workflows/ or .myagent/.
+- Never include hardcoded secrets.`;
 
 export async function runFix({
   config,
@@ -39,11 +52,20 @@ export async function runFix({
     .map((f) => `### File: ${f.path}\n\`\`\`\n${f.content}\n\`\`\``)
     .join("\n\n");
 
+  const failingChecksBlock = failingChecks
+    .map((c) => {
+      const parts = [`### Check: ${c.name} (${c.conclusion})`];
+      if (c.summary) parts.push(`Summary:\n${c.summary}`);
+      if (c.logs) parts.push(`Failure Logs (tail):\n\`\`\`text\n${c.logs}\n\`\`\``);
+      return parts.join("\n\n");
+    })
+    .join("\n\n");
+
   const userPrompt = [
     `PR #${context.pr.number}: ${context.pr.title}`,
     config.commentBody ? `User instruction:\n${config.commentBody}` : "",
     context.rules ? `Team Rules:\n${context.rules}` : "",
-    failingChecks.length > 0 ? `Failing CI Checks:\n${JSON.stringify(failingChecks, null, 2)}` : "",
+    failingChecksBlock ? `Failing CI Checks:\n${failingChecksBlock}` : "",
     `PR Diff:\n${context.diff}`,
     `Current Files:\n${filesBlock}`,
   ]

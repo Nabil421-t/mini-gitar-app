@@ -74,3 +74,56 @@ test("extractJson handles raw JSON and markdown code-fenced JSON", () => {
   assert.deepEqual(extractJson('{"ok": true}'), { ok: true });
   assert.deepEqual(extractJson('```json\n{"risk": "low"}\n```'), { risk: "low" });
 });
+
+test("collectContext fetches tail logs only for failed check runs and handles log errors gracefully", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mini-gitar-logs-"));
+  const requestedJobIds = [];
+  try {
+    const fakeGithub = {
+      async getPullRequest() {
+        return {
+          number: 9,
+          title: "Broken test",
+          body: "",
+          head: { ref: "fix/bug", sha: "sha999" },
+          base: { ref: "main" },
+        };
+      },
+      async getPullRequestDiff() {
+        return "diff";
+      },
+      async getPullRequestFiles() {
+        return [];
+      },
+      async getCheckRuns() {
+        return {
+          check_runs: [
+            { id: 101, name: "lint", status: "completed", conclusion: "success", output: {} },
+            { id: 202, name: "test", status: "completed", conclusion: "failure", output: { summary: "" } },
+            { id: 303, name: "external-ci", status: "completed", conclusion: "failure", output: {} },
+          ],
+        };
+      },
+      async getJobLogs(jobId) {
+        requestedJobIds.push(jobId);
+        if (jobId === 303) throw new Error("404 not an Actions job");
+        return "prefix-noise\n".repeat(1000) + "AssertionError: expected 409 got 200";
+      },
+    };
+
+    const ctx = await collectContext({
+      github: fakeGithub,
+      prNumber: 9,
+      cwd: dir,
+      rulesPath: ".myagent/rules.md",
+    });
+
+    assert.deepEqual(requestedJobIds, [202, 303]);
+    assert.equal(ctx.checkRuns[0].logs, "");
+    assert.match(ctx.checkRuns[1].logs, /AssertionError: expected 409 got 200/);
+    assert.ok(ctx.checkRuns[1].logs.length <= 8000);
+    assert.equal(ctx.checkRuns[2].logs, "");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
