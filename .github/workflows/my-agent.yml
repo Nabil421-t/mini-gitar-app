@@ -15,6 +15,10 @@ permissions:
   checks: read
   actions: read
 
+concurrency:
+  group: mini-gitar-pr-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
 jobs:
   mini-gitar:
     name: Mini Gitar Agent
